@@ -45,6 +45,7 @@ case "$PLATFORM" in
         CC_BIN=${CC:-cc}
         CFLAGS_BASE="-fPIC -O2"
         CONFIGURE_HOST=""
+        CONFIGURE_CACHE=""
         LIBS_BASE=""
         ;;
     android-arm64)
@@ -60,10 +61,15 @@ case "$PLATFORM" in
         INSTALL_DIR=$2
         TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64
         CC_BIN=$TOOLCHAIN/bin/aarch64-linux-android24-clang
-        CFLAGS_BASE="-fPIC -O2 -D__ANDROID_API__=24"
+        # _REENTRANT keeps ext/standard on mbrlen (bionic has it) instead
+        # of mblen, which bionic does not export at API 24.
+        CFLAGS_BASE="-fPIC -O2 -D_REENTRANT"
         # Cross builds cannot run configure probes: pin the answers the
         # run-time checks would produce and let autoconf skip execution.
+        # res_n* are not in the NDK's public bionic headers, so the resolver
+        # code inside ext/standard must stay off.
         CONFIGURE_HOST="--host=aarch64-linux-android"
+        CONFIGURE_CACHE="ac_cv_func_res_nsearch=no ac_cv_func_res_search=no ac_cv_func_dn_expand=no ac_cv_func_res_ninit=no"
         LIBS_BASE="-lm -ldl"
         ;;
     *)
@@ -102,6 +108,12 @@ if [ ! -d "$SRC_DIR" ]; then
     tar -xzf "$TARBALL" --strip-components=1 -C "$SRC_DIR"
 fi
 
+# Configure cache variables (Android resolver probes) are set before the
+# configure invocation below.
+if [ -n "$CONFIGURE_CACHE" ]; then
+    export $CONFIGURE_CACHE
+fi
+
 # --enable-embed=static builds libphp.a whose symbols stay hidden inside
 # the plugin (the plugin link passes -Wl,--exclude-libs,ALL). CLI stays
 # on: it packs sample plugins into .phar archives for the smoke test.
@@ -123,6 +135,19 @@ LIBS="$LIBS_BASE" \
     --disable-cgi \
     --disable-phpdbg \
     $CONFIGURE_HOST
+
+# Android: the NDK links resolver symbols that its public headers do not
+# declare, so the cross probes answer yes and ext/standard/dns.c later
+# fails to compile against bionic. Force-disable the dns code path.
+if [ "$PLATFORM" = "android-arm64" ]; then
+    sed -i -e 's/^#define HAVE_RES_NSEARCH 1$/\/* #undef HAVE_RES_NSEARCH *\//' \
+           -e 's/^#define HAVE_RES_SEARCH 1$/\/* #undef HAVE_RES_SEARCH *\//' \
+           "$SRC_DIR/main/php_config.h"
+    # getdtablesize() is not declared by bionic at API 24 and the call site
+    # has no configuration guard, so the descriptor cap is dropped there.
+    sed -i 's/^[[:space:]]*dtablesize = getdtablesize();$/\tdtablesize = INT_MAX;/' \
+        "$SRC_DIR/ext/standard/php_fopen_wrapper.c"
+fi
 
 JOBS=${BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
 printf '[libphp] building with %s jobs\n' "$JOBS"
