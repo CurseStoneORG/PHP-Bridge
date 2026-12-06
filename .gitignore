@@ -1,0 +1,5 @@
+libphp/
+out/
+*.so
+*.dll
+*.phar
