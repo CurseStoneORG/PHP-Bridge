@@ -1,0 +1,5 @@
+name: SamplePHP
+version: 1.0.0
+author: CurseStoneORG
+main: SamplePHP\Main
+depend: []
