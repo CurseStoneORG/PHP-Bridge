@@ -24,13 +24,19 @@ EVENTS=$(find "$SDK_DIR/include/cursestone/core/event" -name '*.h' \
 
 BOUND=$(grep -oE '"[A-Za-z]+Event"' "$REPO_ROOT/src/EventBridge.cpp" | tr -d '"' | sort -u)
 
-UNBOUND_EVENTS=$(comm -23 <(printf '%s\n' $EVENTS) <(printf '%s\n' $BOUND))
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+printf '%s\n' $EVENTS > "$tmpdir/events"
+printf '%s\n' $BOUND > "$tmpdir/bound"
+UNBOUND_EVENTS=$(comm -23 "$tmpdir/events" "$tmpdir/bound")
 
 FACADE=$(grep -oE '    [A-Za-z_~][A-Za-z0-9_]*\(' \
     "$SDK_DIR/include/cursestone/Server.h" | tr -d ' (' | sort -u)
 BOUND_FACADE=$(grep -oE 'PHP_METHOD\(Server, [A-Za-z_]+\)' \
     "$REPO_ROOT/src/PhpApi.cpp" | awk -F', ' '{print $2}' | tr -d ')' | sort -u)
-UNBOUND_FACADE=$(comm -23 <(printf '%s\n' "$FACADE") <(printf '%s\n' "$BOUND_FACADE"))
+printf '%s\n' "$FACADE" > "$tmpdir/facade"
+printf '%s\n' "$BOUND_FACADE" > "$tmpdir/bound_facade"
+UNBOUND_FACADE=$(comm -23 "$tmpdir/facade" "$tmpdir/bound_facade")
 
 report() {
     if [ -n "$SUMMARY" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
