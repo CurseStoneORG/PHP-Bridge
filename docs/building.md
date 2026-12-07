@@ -30,7 +30,9 @@ and installs into the given prefix. The script skips an existing prefix,
 which is what the CI cache restore relies on. Platforms:
 `linux-x86_64`, `linux-arm64` (native arm64 host), `android-arm64`
 (needs `ANDROID_NDK_ROOT`, NDK r26c, API 24). Windows uses
-`scripts/build_libphp.ps1` on a Windows host with MSVC.
+`scripts/build_libphp.ps1` from a vcvarsall x64 environment; the script
+fetches the PHP SDK binary tools itself (configure.js refuses to run
+without them) and produces `php8.dll` plus `php8embed.lib`.
 
 ## Build the plugin
 
@@ -43,13 +45,16 @@ time) and links `libphp.a` in. The link never references the server and
 never passes `-Wl,--no-undefined`; `-Wl,--exclude-libs,ALL` keeps the
 embedded engine's symbols private and `-Wl,-z,nodelete` keeps the library
 resident across `/plugins reload`. Windows uses `scripts/build_plugin.ps1`
-(cl, `/MD Release`, links `php8embed.lib`).
+(cl, `/MD Release`, links `php8embed.lib` and copies `php8.dll` next to
+the output).
 
 ## Run it
 
 Drop the plugin and your PHP plugins into the server's `plugins/`
 directory and start the server. The bridge logs `PHP plugins enabled: N`
-after boot; each plugin logs through its own `[Name]` logger.
+after boot; each plugin logs through its own `[Name]` logger. On Windows
+the Windows release also carries `php8.dll` — copy it next to the server
+executable, the only directory the DLL loader searches for it.
 
 ## Checks
 

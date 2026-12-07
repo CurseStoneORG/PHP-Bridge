@@ -109,6 +109,8 @@ removes all three.
 ## Windows embedding
 
 Linux and Android bake `libphp.a` into the plugin. Windows follows the
-MSVC embedding model instead: the PHP build produces `php8.dll` plus the
-`php8embed.lib` import library, and the published artifact carries both
-DLLs (the server loads `PHPBridge.dll`, which loads `php8.dll`).
+MSVC embedding model instead: the PHP build produces `php8.dll` plus
+`php8embed.lib`, a static archive of the embed SAPI into which the PHP
+Makefile merges the `php8.dll` import entries, and the published artifact
+carries both DLLs (the server loads `PHPBridge.dll`, which loads
+`php8.dll`).
