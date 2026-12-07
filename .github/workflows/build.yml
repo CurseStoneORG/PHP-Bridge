@@ -93,7 +93,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          for /f "usebackq delims=" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Aux\Build\vcvarsall.bat" x64
+          for /f "usebackq delims=" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64
           powershell -NoProfile -File scripts\build_libphp.ps1 -InstallDir "libphp\${{ matrix.platform }}"
           powershell -NoProfile -File scripts\build_plugin.ps1 -SdkDir sdk -LibPhpDir "libphp\${{ matrix.platform }}" -Out "out\PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.dll"
 
