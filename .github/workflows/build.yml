@@ -134,6 +134,7 @@ jobs:
           path: |
             out/PHPBridge-*.so
             out/PHPBridge-*.dll
+            out/php8.dll
             out/SamplePhar.phar
           if-no-files-found: error
 
@@ -230,13 +231,13 @@ jobs:
           set -euo pipefail
           if gh release view "${{ steps.sdk.outputs.version }}" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "${{ steps.sdk.outputs.version }}" -R "${{ github.repository }}" \
-              --clobber artifacts/PHPBridge-*
+              --clobber artifacts/PHPBridge-* artifacts/php8.dll
           else
             gh release create "${{ steps.sdk.outputs.version }}" \
               -R "${{ github.repository }}" \
               --title "PHPBridge for CurseStone ${{ steps.sdk.outputs.version }}" \
               --notes "Plugin binaries built against the CurseStone SDK ${{ steps.sdk.outputs.version }}. Drop the file for your platform into the server's plugins/ folder together with your PHP plugins." \
-              artifacts/PHPBridge-*
+              artifacts/PHPBridge-* artifacts/php8.dll
           fi
         env:
           GH_TOKEN: ${{ github.token }}
