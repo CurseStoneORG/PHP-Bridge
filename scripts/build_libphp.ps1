@@ -27,6 +27,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# The workflow passes a repo-relative install dir; pin it to an absolute
+# path before the script cd's into the PHP source tree, or every install
+# step would re-anchor under that tree.
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+
 $PhpVersion = if ($env:PHP_VERSION) { $env:PHP_VERSION } else { '8.3.15' }
 $WorkDir = if ($env:LIBPHP_WORK_DIR) { $env:LIBPHP_WORK_DIR } else { Join-Path $env:TEMP "libphp-build-windows-x86_64" }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
