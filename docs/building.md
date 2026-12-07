@@ -45,16 +45,18 @@ time) and links `libphp.a` in. The link never references the server and
 never passes `-Wl,--no-undefined`; `-Wl,--exclude-libs,ALL` keeps the
 embedded engine's symbols private and `-Wl,-z,nodelete` keeps the library
 resident across `/plugins reload`. Windows uses `scripts/build_plugin.ps1`
-(cl, `/MD Release`, links `php8embed.lib` and copies `php8.dll` next to
-the output).
+(cl, `/MD Release`, links `php8embed.lib` plus the host import library
+`cursestone-sdk.lib` released next to CurseStone.exe, and copies
+`php8.dll` next to the output).
 
 ## Run it
 
 Drop the plugin and your PHP plugins into the server's `plugins/`
 directory and start the server. The bridge logs `PHP plugins enabled: N`
 after boot; each plugin logs through its own `[Name]` logger. On Windows
-the Windows release also carries `php8.dll` — copy it next to the server
-executable, the only directory the DLL loader searches for it.
+both `php8.dll` (from the artifact) and `cursestone-sdk.dll` (from the
+server zip) must sit next to the server executable, the directory the
+DLL loader searches for them.
 
 ## Checks
 
