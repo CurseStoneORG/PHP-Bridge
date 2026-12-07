@@ -67,6 +67,37 @@ jobs:
           path: libphp/${{ matrix.platform }}
           key: libphp-${{ matrix.platform }}-${{ env.PHP_VERSION }}-${{ hashFiles('scripts/build_libphp.*') }}
 
+      # A Windows plugin links cursestone-sdk.lib out of the released
+      # server artifact, so the build can only happen against a release
+      # that carries it (anything predating the plugin SDK has no host
+      # symbols to link at all — skip, like the smoke test does).
+      - name: Locate the host import library (Windows)
+        if: runner.os == 'Windows'
+        id: host
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.sdk.outputs.version }}"
+          gh release download "$tag" -R CurseStoneORG/CurseStone \
+            -p "CurseStone-$tag-windows-x86_64.zip" -O host-server.zip || true
+          if [ ! -f host-server.zip ]; then
+            echo "::warning::no CurseStone release tagged $tag; the Windows plugin has no host import library to link"
+            echo "### Windows build: SKIPPED (CurseStone $tag is not a published release)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir host
+          tar -xf host-server.zip -C host
+          lib=$(find host -name cursestone-sdk.lib | head -1)
+          if [ -z "$lib" ]; then
+            echo "::warning::CurseStone $tag ships no cursestone-sdk.lib; the released server predates the plugin SDK"
+            echo "### Windows build: SKIPPED (release predates the plugin SDK)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "lib=$(cygpath -w "$lib")" >> "$GITHUB_OUTPUT"
+          echo "[plugin] host import library: $lib"
+
       - name: Install Android NDK
         if: matrix.platform == 'android-arm64'
         shell: bash
@@ -89,13 +120,24 @@ jobs:
           sh scripts/build_plugin.sh ${{ matrix.platform }} sdk libphp/${{ matrix.platform }} \
             out/PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.so
 
-      - name: Build plugin (Windows)
-        if: runner.os == 'Windows'
+      - name: Build libphp (Windows)
+        if: runner.os == 'Windows' && steps.host.outputs.lib != ''
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64
-          powershell -NoProfile -File scripts\build_libphp.ps1 -InstallDir "libphp\${{ matrix.platform }}" || exit /b 1
-          powershell -NoProfile -File scripts\build_plugin.ps1 -SdkDir sdk -LibPhpDir "libphp\${{ matrix.platform }}" -Out "out\PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.dll" || exit /b 1
+          powershell -NoProfile -File scripts\build_libphp.ps1 -InstallDir "libphp\${{ matrix.platform }}"
+
+      - name: Build plugin (Windows)
+        if: runner.os == 'Windows' && steps.host.outputs.lib != ''
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64
+          powershell -NoProfile -File scripts\build_plugin.ps1 -SdkDir sdk -LibPhpDir "libphp\${{ matrix.platform }}" -HostLib "${{ steps.host.outputs.lib }}" -Out "out\PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.dll"
+
+      - name: Windows build skipped
+        if: runner.os == 'Windows' && steps.host.outputs.lib == ''
+        shell: bash
+        run: echo "Nothing to link against on this release; see the warning above."
 
       # Only the linux-x86_64 job runs the non-build checks: the surface
       # report and the stale-docs gate.
@@ -128,6 +170,7 @@ jobs:
           ls -la out/SamplePhar.phar
 
       - name: Upload plugin artifact
+        if: runner.os != 'Windows' || steps.host.outputs.lib != ''
         uses: actions/upload-artifact@v4
         with:
           name: PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}
@@ -142,6 +185,8 @@ jobs:
     name: Smoke test on the released server
     runs-on: ubuntu-latest
     needs: [build]
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
     steps:
       - name: Checkout PHP-Bridge
         uses: actions/checkout@v4
@@ -158,9 +203,19 @@ jobs:
           path: artifact/
 
       - name: Download the released server
+        id: check
         shell: bash
         run: |
           set -euo pipefail
+          # The SDK version may point at a branch snapshot rather than a
+          # published release; then there is nothing released to test
+          # against, and no release to publish the artifacts onto either.
+          if ! gh release view "${{ steps.sdk.outputs.version }}" -R CurseStoneORG/CurseStone >/dev/null 2>&1; then
+            echo "::warning::no CurseStone release tagged ${{ steps.sdk.outputs.version }}; smoke test skipped"
+            echo "### Smoke test: SKIPPED (SDK version is not a published release)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "tested=true" >> "$GITHUB_OUTPUT"
           gh release download "${{ steps.sdk.outputs.version }}" \
             -R CurseStoneORG/CurseStone \
             -p "CurseStone-${{ steps.sdk.outputs.version }}-linux-x86_64.zip" \
@@ -208,7 +263,7 @@ jobs:
     name: Publish release and merge the sync branch
     runs-on: ubuntu-latest
     needs: [smoke]
-    if: always() && needs.smoke.result == 'success'
+    if: always() && needs.smoke.result == 'success' && needs.smoke.outputs.tested == 'true'
     steps:
       - name: Checkout PHP-Bridge
         uses: actions/checkout@v4

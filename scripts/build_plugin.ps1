@@ -1,17 +1,19 @@
 # build_plugin.ps1 — builds the PHPBridge plugin DLL for windows-x86_64.
 #
-# Usage: scripts\build_plugin.ps1 -SdkDir <sdk-dir> -LibPhpDir <libphp-dir> [-Out <dll>]
+# Usage: scripts\build_plugin.ps1 -SdkDir <sdk-dir> -LibPhpDir <libphp-dir> -HostLib <cursestone-sdk.lib> [-Out <dll>]
 #
 # The DLL links php8embed.lib (the embed SAPI archive produced by
-# build_libphp.ps1, which carries the php8.dll import entries) and ships
-# php8.dll next to the output, because PHPBridge.dll resolves the engine
-# symbols from it at load time. /MD Release is required: the server builds
-# with the dynamic CRT, and a /MT plugin would mix CRTs in one process. The DLL
-# never links the server itself; the monolithic CurseStone.exe satisfies
-# every CS_API symbol at LoadLibrary time.
+# build_libphp.ps1, which carries the php8.dll import entries) and the
+# host import library cursestone-sdk.lib released next to CurseStone.exe,
+# and ships php8.dll next to the output, because PHPBridge.dll resolves
+# the engine and host symbols at load time. /MD Release is required: the
+# server builds with the dynamic CRT, and a /MT plugin would mix CRTs in
+# one process. The DLL never links the server itself statically; the
+# released host binary satisfies every CS_API symbol at LoadLibrary time.
 param(
     [Parameter(Mandatory = $true)][string]$SdkDir,
     [Parameter(Mandatory = $true)][string]$LibPhpDir,
+    [Parameter(Mandatory = $true)][string]$HostLib,
     [string]$Out = ''
 )
 
@@ -19,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if (-not $Out) { $Out = Join-Path $RepoRoot 'out\PHPBridge.dll' }
+if (-not (Test-Path $HostLib)) { throw "host import library not found: $HostLib" }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Out) | Out-Null
 
 $GenDir = Join-Path $env:TEMP ("phpbridge-gen-" + [guid]::NewGuid().ToString('N'))
@@ -56,14 +59,16 @@ try {
     # ZEND_WIN32 and PHP_WIN32 steer the PHP headers onto the w32 config
     # chain (zend_config.w32.h); the PHP Makefile passes them to every TU.
     # NOMINMAX keeps the windef.h min/max macros out of the TU.
-    cl /nologo /std:c++20 /O2 /MD /LD `
+    # MSVC's default is no C++ unwind semantics; the SDK builder and every
+    # STL-using consumer build with /EHsc.
+    cl /nologo /std:c++20 /O2 /MD /LD /EHsc `
         /Fo:"$GenDir\" `
         /DZEND_WIN32=1 /DPHP_WIN32=1 /DNOMINMAX `
         /I"$SdkDir\include" /I"$SdkDir\include\cursestone\core" `
         /I"$GenDir" /I"$PhpInc" /I"$PhpInc\main" /I"$PhpInc\Zend" /I"$PhpInc\TSRM" `
         /I"$PhpInc\sapi\embed" `
         $Sources `
-        /Fe:"$Out" (Join-Path $LibPhpDir 'lib\php8embed.lib') `
+        /Fe:"$Out" (Join-Path $LibPhpDir 'lib\php8embed.lib') $HostLib `
         /link /INCREMENTAL:NO
     if ($LASTEXITCODE -ne 0) { throw "cl failed with $LASTEXITCODE" }
 
