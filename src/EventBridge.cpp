@@ -9,14 +9,6 @@
 #include <cstring>
 #include <set>
 
-// winnt.h defines VOID as void, which collides with the DamageCause
-// enumerator of the same name; park the macro while the SDK headers
-// parse. The guard is Windows-only: GCC never defines it.
-#ifdef _WIN32
-#pragma push_macro("VOID")
-#undef VOID
-#endif
-
 #include "math/Vector3.h"
 
 #include "event/Cancellable.h"
@@ -50,10 +42,6 @@
 #include "event/world/WeatherChangeEvent.h"
 #include "event/world/WorldLoadEvent.h"
 #include "event/world/WorldUnloadEvent.h"
-
-#ifdef _WIN32
-#pragma pop_macro("VOID")
-#endif
 
 namespace phpbridge {
 namespace eventbridge {

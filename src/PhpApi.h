@@ -7,6 +7,11 @@
 
 #include <main/php.h>
 
+// winnt.h defines VOID as void, which breaks the SDK's DamageCause
+// enumerator of the same name on MSVC; plugin code never needs the
+// Windows typedef, so the macro is dropped for the whole TU.
+#undef VOID
+
 namespace cursestone {
 class Player;
 class CommandSender;
