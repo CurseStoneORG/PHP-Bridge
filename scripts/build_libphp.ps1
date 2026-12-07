@@ -89,7 +89,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'lib') |
     Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'bin') |
     Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'include\php') |
+New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'include\php\main') |
     Out-Null
 
 # The embed archive and the runtime DLL, plus the CLI (which loads the
@@ -101,7 +101,7 @@ Copy-Item "$SrcDir\x64\Release\php8.dll" (Join-Path $InstallDir 'lib\php8.dll')
 Copy-Item "$SrcDir\x64\Release\php8.dll" (Join-Path $InstallDir 'bin\php8.dll')
 Copy-Item "$SrcDir\x64\Release\php.exe" (Join-Path $InstallDir 'bin\php.exe')
 Copy-Item (Join-Path $SrcDir 'main\config.w32.h') (Join-Path $InstallDir 'include\php\main\config.w32.h')
-foreach ($dir in 'main', 'Zend', 'TSRM', 'ext', 'sapi') {
+foreach ($dir in 'main', 'Zend', 'TSRM', 'ext', 'sapi', 'win32') {
     Copy-Item -Recurse (Join-Path $SrcDir $dir) (Join-Path $InstallDir "include\php\$dir")
 }
 
