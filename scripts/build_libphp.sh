@@ -78,6 +78,10 @@ case "$PLATFORM" in
         ;;
 esac
 
+# configure rejects a relative --prefix, and the build runs from inside the
+# PHP source tree, so the install dir must be absolute.
+INSTALL_DIR=$(mkdir -p "$INSTALL_DIR" && cd "$INSTALL_DIR" && pwd)
+
 if [ -f "$INSTALL_DIR/lib/libphp.a" ] || [ -f "$INSTALL_DIR/lib/php8embed.lib" ]; then
     printf '[libphp] reuse existing build: %s\n' "$INSTALL_DIR"
     exit 0

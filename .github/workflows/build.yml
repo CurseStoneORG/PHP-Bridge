@@ -67,11 +67,6 @@ jobs:
           path: libphp/${{ matrix.platform }}
           key: libphp-${{ matrix.platform }}-${{ env.PHP_VERSION }}-${{ hashFiles('scripts/build_libphp.*') }}
 
-      - name: Build libphp
-        if: runner.os != 'Windows'
-        shell: bash
-        run: sh scripts/build_libphp.sh ${{ matrix.platform }} libphp/${{ matrix.platform }}
-
       - name: Install Android NDK
         if: matrix.platform == 'android-arm64'
         shell: bash
@@ -81,6 +76,11 @@ jobs:
             -O /tmp/ndk.zip
           unzip -q /tmp/ndk.zip -d /opt
           echo "ANDROID_NDK_ROOT=/opt/android-ndk-r26c" >> "$GITHUB_ENV"
+
+      - name: Build libphp
+        if: runner.os != 'Windows'
+        shell: bash
+        run: sh scripts/build_libphp.sh ${{ matrix.platform }} libphp/${{ matrix.platform }}
 
       - name: Build plugin
         if: runner.os != 'Windows'
