@@ -55,9 +55,10 @@ try {
     Write-Host '[plugin] compiling PHPBridge for windows-x86_64'
     # ZEND_WIN32 and PHP_WIN32 steer the PHP headers onto the w32 config
     # chain (zend_config.w32.h); the PHP Makefile passes them to every TU.
+    # NOMINMAX keeps the windef.h min/max macros out of the TU.
     cl /nologo /std:c++20 /O2 /MD /LD `
         /Fo:"$GenDir\" `
-        /DZEND_WIN32=1 /DPHP_WIN32=1 `
+        /DZEND_WIN32=1 /DPHP_WIN32=1 /DNOMINMAX `
         /I"$SdkDir\include" /I"$SdkDir\include\cursestone\core" `
         /I"$GenDir" /I"$PhpInc" /I"$PhpInc\main" /I"$PhpInc\Zend" /I"$PhpInc\TSRM" `
         /I"$PhpInc\sapi\embed" `
