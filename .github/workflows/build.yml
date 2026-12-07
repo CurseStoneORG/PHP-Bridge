@@ -85,8 +85,9 @@ jobs:
       - name: Build plugin
         if: runner.os != 'Windows'
         shell: bash
-        run: sh scripts/build_plugin.sh ${{ matrix.platform }} sdk libphp/${{ matrix.platform }} \
-          out/PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.so
+        run: |
+          sh scripts/build_plugin.sh ${{ matrix.platform }} sdk libphp/${{ matrix.platform }} \
+            out/PHPBridge-${{ steps.sdk.outputs.version }}-${{ matrix.platform }}.so
 
       - name: Build plugin (Windows)
         if: runner.os == 'Windows'
