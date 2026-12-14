@@ -62,6 +62,9 @@ class CS_API Network;
 namespace inventory {
 class CS_API CraftingManager;
 }
+namespace resourcepacks {
+class CS_API ResourcePackManager;
+}
 namespace scheduler {
 class CS_API AsyncPool;
 }
@@ -303,6 +306,12 @@ class CS_API Server {
     bool debugMode() const {
         return debug_mode_;
     }
+    // Per-client wire tracing (settings.client-debug in cursestone.yml,
+    // default false). Renders the [CLIENT-DEBUG] send/receive log for every
+    // session packet and widens the wire tails in the client-loss report.
+    bool clientDebug() const {
+        return client_debug_;
+    }
     const std::string& ip() const {
         return ip_;
     }
@@ -404,12 +413,12 @@ class CS_API Server {
     void beginAutosaveDrain();
     void tickAutosaveDrain();
 
-    // FASE L stop watchdog (L3): Ctrl+C/SIGTERM set a flag from the
-    // signal handler and nothing more — the tick loop observes it at the
-    // TOP of the next iteration, so a main thread wedged inside a long
-    // save used to leave the operator with a completely dead console and
-    // no feedback at all (the old 5s force-exit watchdog only started
-    // once shutdown() itself ran, which needs the main loop to move).
+    // Stop watchdog: Ctrl+C/SIGTERM set a flag from the signal handler
+    // and nothing more — the tick loop observes it at the TOP of the
+    // next iteration, so a main thread wedged inside a long save leaves
+    // the operator with a completely dead console and no feedback at
+    // all (a force-exit watchdog that only starts once shutdown() runs
+    // cannot help, because shutdown() needs the main loop to move).
     // This watchdog is a normal thread started with the tick loop: the
     // moment the stop flag appears it says so (Ctrl+C visibly works),
     // then reports the save pipeline's progress every 10s so a wedged
@@ -417,7 +426,7 @@ class CS_API Server {
     // no chunk writes, no queue movement) escalates to a forced exit —
     // with a full disclosure of what was lost, never silently.
 
-    // FASE L manual save (/save, plugin save-all requests): a FULL save
+    // Manual save (/save, plugin save-all requests): a FULL save
     // point that runs through the SAME budgeted drain pipeline as the
     // autosave — the main thread never blocks on serialization or disk.
     // The requester (player name or "CONSOLE") gets progress reports
@@ -439,7 +448,7 @@ class CS_API Server {
     // English line; the console/log keeps the detailed line.
     void notifySaveRequester(const std::string& msg, const std::string& langKey);
 
-    // FASE L stop watchdog (see runStopWatchdog above).
+    // Stop watchdog (see runStopWatchdog above).
     void runStopWatchdog();
     std::thread stop_watchdog_;
     std::atomic<bool> stop_watchdog_running_{false};
@@ -460,6 +469,12 @@ class CS_API Server {
     // May be nullptr before startup.
     inventory::CraftingManager* craftingManager() const {
         return crafting_.get();
+    }
+
+    // Resource pack stack served to clients during the 1.1.x login
+    // handshake. Loaded once at boot; never null after startup.
+    resourcepacks::ResourcePackManager* resourcePackManager() const {
+        return resource_pack_manager_.get();
     }
 
     // reference-compatible player list data.
@@ -533,6 +548,8 @@ class CS_API Server {
     // Master switch for every debug/diagnostic console line
     // (settings.debug-mode in cursestone.yml, default false).
     bool debug_mode_ = false;
+    // Per-client wire tracing (settings.client-debug, default false).
+    bool client_debug_ = false;
 
     // Fire spread and Nether portal behavior.
     bool fire_spread_enabled_ = true;
@@ -576,6 +593,7 @@ class CS_API Server {
     std::vector<std::shared_ptr<World>> worlds_; // All loaded worlds; worlds_[0] is the default.
     std::shared_ptr<CommandMap> command_map_;
     std::shared_ptr<inventory::CraftingManager> crafting_;
+    std::shared_ptr<resourcepacks::ResourcePackManager> resource_pack_manager_;
     std::shared_ptr<scheduler::AsyncPool> async_pool_;
     std::unique_ptr<CommandReader> console_reader_;
     std::vector<std::shared_ptr<Player>> players_;

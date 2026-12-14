@@ -34,6 +34,7 @@
 #include <functional>
 #include <initializer_list>
 #include <mutex>
+#include <chrono>
 #include <utility>
 #include "math/Vector3.h"
 #include "physics/Physics.h"
@@ -482,15 +483,19 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // ----- Sleep and skip-night system -----
     // Advances the pending sleep countdown and checks whether all players are sleeping.
     static constexpr int32_t TIME_SUNSET = 12000;
-    static constexpr int32_t TIME_NIGHT = 14000;
+    // Vanilla night start: the 1.1.x client paints the sky dark from this
+    // tick, so the bed sleep window has to open here — with the later tick
+    // every tap during the client-dark stretch answered "You can only sleep
+    // at night".
+    static constexpr int32_t TIME_NIGHT = 13000;
     static constexpr int32_t TIME_SUNRISE = 23000;
     static constexpr int32_t TIME_FULL = 24000;
 
-    // Period between server-side time re-anchors (protocol 84 SetTime
-    // broadcast): 200 ticks = 10 s. The 0.15.10 client binds its clock to
-    // the LAST SetTime it processed, so one lost packet — the login-time
-    // one lands before the client world exists, plus plain network drops —
-    // would otherwise leave the client sky stuck at its day default. The
+    // Period between server-side time re-anchors (SetTime broadcast):
+    // 200 ticks = 10 s. The client binds its clock to the LAST SetTime it
+    // processed, so one lost packet — the login-time one lands before the
+    // client world exists, plus plain network drops — would otherwise leave
+    // the client sky stuck at its day default. The
     // periodic re-anchor keeps every client glued to server truth and
     // heals a dropped packet within ten seconds; one small packet per
     // player per interval.
@@ -770,18 +775,28 @@ class CS_API World : public std::enable_shared_from_this<World> {
                                  uint8_t blockId, uint8_t blockData);
 
     // ----- Sound (the reference level/sound hierarchy) -----
-    // addSound broadcasts one sound (a LevelEventPacket on the wire) to
-    // every player that sees the sound position, exactly like the
-    // reference Level::addSound. One packet is built per sound and the
+    // addSound broadcasts one sound to every player that sees the sound
+    // position, exactly like the reference Level::addSound. Sounds 0..107
+    // ride the 1.1.x LevelSoundEventPacket channel, the 1000+ reference
+    // events ride LevelEventPacket; one packet is built per sound and the
     // viewer filter is the shared particle/event funnel.
     void addSound(const sound::Sound& sound);
 
+    // broadcastLevelSoundEvent sends one LevelSoundEventPacket (the 1.1.x
+    // sound channel) to the viewers of the position's chunk, mirroring the
+    // reference Level::broadcastLevelSoundEvent: pitch 1 is the client
+    // default and extraData -1 means none.
+    void broadcastLevelSoundEvent(float x, float y, float z, uint8_t soundId,
+                                  int32_t pitch = 1, int32_t extraData = -1);
+
     // playSound is the catalog convenience: resolve a sound by its
     // reference-server name ("random.click", "random.explode", ...) or
-    // decimal event id ("1051"), then broadcast it at the position.
-    // @p pitch is the reference GenericSound pitch — wire data =
-    // (int)(pitch*1000), 0 = the client default. Returns false for an
-    // unknown name (nothing is sent).
+    // decimal event id ("1051"), then broadcast it at the position. The
+    // catalog entries on the 1.1.x sound event channel carry no pitch
+    // payload; @p pitch is the reference GenericSound pitch for the
+    // LevelEventPacket events — wire data = (int)(pitch*1000), 0 = the
+    // client default. Returns false for an unknown name (nothing is
+    // sent).
     bool playSound(const std::string& sound, float x, float y, float z,
                    float pitch = 0.0f);
 
@@ -797,7 +812,7 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // fake player whose nametag is the whole text. The carrier spawns
     // through AddPlayerPacket + SetEntityDataPacket (invisible flag,
     // nametag, NoAI) and leaves through one RemoveEntityPacket; the
-    // Genisys-style title line and every '\n' body line ride on that
+    // era-style title line and every '\n' body line ride on that
     // single nametag and the client stacks the lines itself, so a text
     // costs one entity and one fixed spawn pair no matter how many lines
     // it carries.
@@ -818,7 +833,7 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // threshold, and a world without floating texts pays nothing.
     //
     // @p text may contain '\n' to split into title + body lines (the
-    // Genisys tag pair). Returns the entity id (the carrier), or -1 when
+    // era tag pair). Returns the entity id (the carrier), or -1 when
     // the per-world cap is reached. @p ttlTicks > 0 despawns
     // automatically after that many ticks; 0 keeps it until
     // removeFloatingText() (ids do not survive restarts).
@@ -831,7 +846,7 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // the first line is the title, the rest the body); the change
     // reaches the wire as one SetEntityDataPacket. Unknown ids fail.
     bool setFloatingText(int64_t id, std::string text);
-    // Genisys-style single-field re-texts; each costs at most one
+    // era-style single-field re-texts; each costs at most one
     // SetEntityDataPacket. Unknown ids fail.
     bool setFloatingTextTitle(int64_t id, std::string title);
     bool setFloatingTextBody(int64_t id, std::string body);
@@ -1266,17 +1281,21 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // ----- Chunk memory eviction -----
     // Stores a viewer's current chunk, configured view radius and world. A
     // viewer only protects chunks of its OWN world: coordinates overlap
-    // between worlds (overworld spawn vs the 1:8-scaled nether) used to
-    // pin chunks that nobody ever visited.
+    // between worlds (overworld spawn vs the 1:8-scaled nether) would
+    // otherwise pin chunks that nobody ever visits.
     struct ChunkViewer {
         int32_t cx, cz, view_radius;
         const World* world = nullptr;
     };
 
-    // Unloads chunks outside every own-world viewer radius, saving dirty
-    // chunks first. At most @p max_chunks chunks per call (0 = unlimited);
-    // MemoryManager passes a budget so an idle world drains over several
-    // GC passes instead of stalling one tick.
+    // Unloads chunks no own-world viewer covers, with the reference
+    // unload discipline: an uncovered chunk first joins the unload queue
+    // and only leaves memory after the 10-second queue stay, at most
+    // @p max_chunks per call (0 = unlimited) inside a wall-time budget.
+    // The stay is the vanilla guarantee that short-lived states survive
+    // their viewers' departure: a primed TNT fuse (~4 s) always outlives
+    // its chunk's queue entry, so a blast never waits for the next
+    // viewer to arrive.
     int unloadDistantChunks(const std::vector<ChunkViewer>& viewers, int32_t margin = 4,
                             size_t max_chunks = 0);
 
@@ -1300,6 +1319,11 @@ class CS_API World : public std::enable_shared_from_this<World> {
 
     // Flushes a chunk's tiles and removes their in-memory registry entries.
     void evictTilesForChunk(int32_t cx, int32_t cz);
+
+    // True when (cx, cz) sits inside the spawn's protection window (the
+    // two-chunk square around the spawn chunk the reference never
+    // unloads, so the world always streams its spawn point).
+    bool isSpawnChunk(int32_t cx, int32_t cz) const;
 
     // Loads tile entities from a chunk's stored NBT data. When
     // @p notifyViewers is true (every caller except the chunk-stream tile
@@ -1405,6 +1429,14 @@ class CS_API World : public std::enable_shared_from_this<World> {
     std::unordered_map<int64_t, std::unique_ptr<PrimedTntEntity>> primed_tnts_;
     mutable std::mutex primed_tnts_mtx_;
 
+    // The reference unload queue: packed chunk key to the moment the
+    // chunk joined the queue. Main-thread only (the eviction sweep's
+    // caller); entries wait out the 10-second stay before the sweep may
+    // unload them, and a chunk that regains viewer coverage stays queued
+    // but unloadable until the entry's turn.
+    std::unordered_map<uint64_t, std::chrono::steady_clock::time_point>
+        chunk_unload_queue_;
+
     // Floating texts indexed by runtime entity ID (the carrier's id).
     // particle::FloatingTextParticle owns the wire state and the viewer
     // set; the map only ties ids to instances. follow_texts_ indexes the
@@ -1491,10 +1523,10 @@ class CS_API World : public std::enable_shared_from_this<World> {
     // Per-chunk tile index: chunk key -> slots of (packed tile pos, tile).
     // Mirrors tiles_ under the same mutex (tiles_ stays the authority for
     // position lookups) so chunk-send, save grouping and eviction touch
-    // O(tiles of the chunk) instead of scanning the whole world map
-    // (CURSESTONE_ARCHITECTURE_AUDIT #16). The packed position lives in
-    // each slot so removal and eviction never re-derive keys from the
-    // tile's float position. Chunks without tiles carry no bucket.
+    // O(tiles of the chunk) instead of scanning the whole world map. The
+    // packed position lives in each slot so removal and eviction never
+    // re-derive keys from the tile's float position. Chunks without
+    // tiles carry no bucket.
     struct TileSlot {
         uint64_t key;
         std::shared_ptr<cursestone::tile::Tile> tile;

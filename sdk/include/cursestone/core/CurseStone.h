@@ -46,16 +46,20 @@
 #include "math/Vector3.h"
 #include "math/AxisAlignedBB.h"
 
-// The single version constant of the tree: the CurseStone release version
-// and the plugin API version are one and the same number. CMake derives
-// the project version from this define and every versioned surface (the
-// C API table, plugin descriptor stamping, /version) reads it here.
+// The two version constants of the tree. CURSESTONE_VERSION is the
+// CurseStone release version: it moves with every software change and is
+// what the identity surfaces (/version, boot banner, logs, crash dumps)
+// report. CURSESTONE_API is the plugin API version: it only moves when the
+// plugin-facing surface changes (SDK headers, C API table, Lua bindings),
+// so plugins built against an older API keep loading across releases that
+// do not touch it. CMake derives the project version from CURSESTONE_VERSION.
+#define CURSESTONE_VERSION "2.0.2"
 #define CURSESTONE_API "2.0.1"
 #define CURSESTONE_NAME "CurseStone"
 
 // Minecraft compatibility.
-#define MINECRAFT_VERSION "0.15.x"
-#define PROTOCOL_VERSION 84
+#define MINECRAFT_VERSION "1.1.x"
+#define PROTOCOL_VERSION 113
 
 // Server tick configuration.
 #define CURSESTONE_TICK_RATE 20 // Ticks per second (server tick loop).

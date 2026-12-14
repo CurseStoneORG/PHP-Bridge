@@ -62,6 +62,11 @@ class CS_API DataPacket;
 class CS_API LoginPacket;
 class CS_API DropItemPacket;
 class CS_API BlockEntityDataPacket;
+class CS_API ResourcePackClientResponsePacket;
+class CS_API ResourcePackChunkRequestPacket;
+class CS_API CommandStepPacket;
+class CS_API LevelSoundEventPacket;
+class CS_API SetEntityDataPacket;
 // Forward-declared: the violation record only appears by reference in the
 // Player interface (PlayerNetwork.cpp includes the full header).
 struct CS_API SanitizeViolation;
@@ -221,6 +226,10 @@ class CS_API Player : public IPlayer,
     // wire tail. Called from close() for every non-clean disconnect.
     void handleClientLost(const std::string& reason);
     void handleLogin(network::protocol::LoginPacket& p);
+    void handleResourcePackClientResponse(network::protocol::ResourcePackClientResponsePacket& p);
+    void handleResourcePackChunkRequest(network::protocol::ResourcePackChunkRequestPacket& p);
+    void handleCommandStep(network::protocol::CommandStepPacket& p);
+    void relaySoundEvent(network::protocol::LevelSoundEventPacket& p);
     void handleMovePlayer(double x, double y, double z, float yaw, float pitch, bool onGround);
     // Updates hunger and environmental damage each tick.
     void tickHungerAndDamage(uint64_t current_tick);
@@ -243,7 +252,9 @@ class CS_API Player : public IPlayer,
     // Releases the bow, consumes arrows, and spawns the projectile.
     void releaseBow();
 
-    // Broadcasts this player's sneaking and sprinting flags.
+    // Broadcasts this player's pose state (sneak, sprint, bow draw,
+    // on-fire, invisibility, breathing) as the complete metadata set, to
+    // the player itself and every viewer.
     void broadcastPoseFlags();
 
     // Broadcasts the bow-use pose (DATA_FLAG_ACTION) to other players;
@@ -403,7 +414,11 @@ class CS_API Player : public IPlayer,
     void sendSlot(int slot);
 
     // Saves player NBT and inventory data.
-    void saveData();
+    // Serializes the player NBT and hands the file to the server's data
+    // path. With @p async the gzip pass and the write run on a worker
+    // thread (the periodic autosave path); synchronous callers (quit,
+    // shutdown) keep the on-disk-before-return guarantee.
+    void saveData(bool async = false);
 
     // Checks whether the player tracks a given chunk.
     bool isTrackingChunk(int32_t cx, int32_t cz) const;
@@ -471,6 +486,8 @@ class CS_API Player : public IPlayer,
 
     // --- Spawning ---
     void doFirstSpawn();
+    void completeLoginSequence();
+    void sendCommandData();
     void sendChunksAroundSpawn();
     // Lifts a join position the terrain no longer fits (feet or head cell
     // solid — terrain regenerated differently, blocks placed over the
@@ -642,6 +659,21 @@ class CS_API Player : public IPlayer,
     // --- Chat and messaging ---
     void sendPopup(const std::string& msg);
     void sendTip(const std::string& msg);
+    // --- Titles (the 1.1.x SetTitlePacket channel, the reference
+    // Player::addTitle / addActionBarMessage / removeTitles /
+    // setTitleDuration surface) ---
+    // sendTitle shows the big title with an optional subtitle; negative
+    // durations keep the client-side defaults.
+    void sendTitle(const std::string& title, const std::string& subtitle = "",
+                   int fadeIn = -1, int stay = -1, int fadeOut = -1);
+    // addActionBarMessage shows small text above the hotbar.
+    void addActionBarMessage(const std::string& msg);
+    // removeTitles hides every title layer on the client's screen.
+    void removeTitles();
+    // setTitleDuration sets the title fade-in/stay/fade-out times in
+    // ticks; negative values keep the client defaults (no packet is sent
+    // unless every duration is non-negative).
+    void setTitleDuration(int fadeIn, int stay, int fadeOut);
     // Sends a raw lang key with positional parameters as a TYPE_TRANSLATION
     // text packet. The client resolves the key in its own language table and
     // substitutes the %1$s..%9$s placeholders, so every player reads the
@@ -746,10 +778,30 @@ class CS_API Player : public IPlayer,
     void sendHealthAttribute();
     // Sends health and hunger attributes.
     void sendAllAttributes();
-    // Broadcasts the underwater air property (DATA_AIR) to self and viewers.
+    // Broadcasts the complete player metadata — the refreshed underwater
+    // air counter (DATA_AIR) included — to self and viewers.
     void sendAir();
     // Blended potion-effect particle color, 0 when no effect is active.
     uint32_t blendedEffectColor() const;
+    /**
+     * @brief Composes the complete entity metadata packet for this player
+     *        body, addressed to the given entity id.
+     *
+     * @details Carries the pose flag word (with the nametag-show bits 14/15
+     * a named body must hold), the air counter, the nametag string, the
+     * leash holder and the potion tint. Every player SetEntityDataPacket on
+     * this server travels as this complete set: the 1.1.x client applies
+     * metadata entries per key, so a flags-only word replaces the flag
+     * value alone and clears the nametag-show bits the spawn metadata set,
+     * hiding the nametag until the next rejoin.
+     *
+     * @param eid Entity id the packet is addressed to (the runtime id, or
+     *            the eid 0 self alias).
+     * @return The composed packet; delivery to the target clients is the
+     *         caller's job.
+     */
+    std::shared_ptr<network::protocol::SetEntityDataPacket>
+    buildFullEntityData(int64_t eid) const;
     // Full spawn metadata block (flags, air, nametag, silent, no-ai, lead,
     // potion tint, sleep state) — mirrors the reference spawn dataProperties.
     void sendFullEntityData(Player* viewer);
@@ -993,6 +1045,10 @@ class CS_API Player : public IPlayer,
   private:
     // Sends one MobEffectPacket (self eid=0 + same-world viewers).
     void sendEffectPacket(const entity::Effect& e, uint8_t eventId);
+    // One text layer of the title channel (title, subtitle, action bar,
+    // or a clear/reset whose text stays empty); the fade durations ride
+    // only the TYPE_TIMES packet.
+    void sendTitleText(const std::string& text, int32_t type);
     // Recomputes the blended effect tint and broadcasts it as
     // DATA_POTION_COLOR / DATA_POTION_AMBIENT metadata to same-world
     // viewers (the reference Entity::recalculateEffectColor).
@@ -1065,6 +1121,13 @@ class CS_API Player : public IPlayer,
     std::atomic<bool> logged_in_{false};
     std::atomic<bool> spawned_{false};
 
+    // 1.1.x resource pack handshake progress: the info leg went out, the
+    // DataInfo batch was answered once, and the pack stack was delivered
+    // (COMPLETED only releases the play sequence after it).
+    bool pack_info_sent_ = false;
+    bool pack_data_sent_ = false;
+    bool pack_stack_sent_ = false;
+
     // Delays first spawn until enough chunks reach the client.
     std::atomic<bool> awaiting_first_spawn_{false};
     static constexpr int FIRST_SPAWN_CHUNK_THRESHOLD = 9; // 3x3 area.
@@ -1123,11 +1186,15 @@ class CS_API Player : public IPlayer,
     // a hit still resolves its ".player" fight variant while the attacker is
     // fresh, and never from a stale one.
     void stampLastDamage(event::entity::DamageCause cause, entity::Entity* damager);
-    // Last pose flags byte actually broadcast — broadcastPoseFlags() skips
-    // its packets when the byte has not changed, so repeated edge calls
+    // Last pose flags word actually broadcast — broadcastPoseFlags() skips
+    // its packets when the word has not changed, so repeated edge calls
     // (water tick, burn expiry) never touch the wire.
-    uint8_t last_sent_pose_flags_ = 0;
+    int64_t last_sent_pose_flags_ = 0;
     bool pose_flags_sent_ = false;   // Guard for the cache above.
+    // False only while the head is submerged without water breathing: it
+    // holds the 1.1.x BREATHING flag bit down, which is what makes the
+    // client draw the oxygen bar, and flips back on the first dry tick.
+    bool breathing_ = true;
 
     // --- Experience state ---
     int xp_level_ = 0;               // Displayed level (player.level).
@@ -1179,6 +1246,10 @@ class CS_API Player : public IPlayer,
 
     bool on_ground_fall_check_ = true; // Last client-reported ground state.
     float fall_distance_ = 0.0f;       // Accumulated fall distance.
+    // One hard-landing dust per landing: armed again as soon as the client
+    // reports airborne, so a grounded streak never repeats the burst while
+    // the fall distance waits for the stats tick to clear it.
+    bool landing_dust_sent_ = false;
 
     // Resolves a portal destination in the target world.
     bool resolvePortalDestination(World* target, double& x, double& y, double& z,
